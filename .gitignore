@@ -64,3 +64,6 @@ docs/
 .temp/
 target/
 .cargo/
+# Documentation is tracked in this project
+!docs/
+!docs/**
