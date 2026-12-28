@@ -1,0 +1,93 @@
+version: 2.1
+
+jobs:
+  macos-test:
+    macos:
+      xcode: 27.3.0
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - restore_cache:
+          keys:
+            - cargo-registry-{{ checksum "Cargo.lock" }}
+      - run:
+          name: Install Rust 1.100.0
+          command: |
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.100.0 --profile minimal
+            echo 'export PATH="$HOME/.cargo/bin:$PATH"' >> "$BASH_ENV"
+      - run: cargo test --locked
+      - save_cache:
+          key: cargo-registry-{{ checksum "Cargo.lock" }}
+          paths:
+            - ~/.cargo/registry
+            - ~/.cargo/git
+
+  macos-package:
+    parameters:
+      target:
+        type: string
+    macos:
+      xcode: 27.3.0
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - restore_cache:
+          keys:
+            - cargo-registry-package-{{ checksum "Cargo.lock" }}-<< parameters.target >>
+      - run:
+          name: Install Rust 1.100.0 and target
+          command: |
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.100.0 --profile minimal
+            "$HOME/.cargo/bin/rustup" target add << parameters.target >>
+            echo 'export PATH="$HOME/.cargo/bin:$PATH"' >> "$BASH_ENV"
+      - run:
+          name: Build release binary
+          command: cargo build --release --locked --target << parameters.target >>
+      - run:
+          name: package (zip + sha256)
+          command: |
+            target="<< parameters.target >>"
+            arch="${target%%-*}"
+            name="plex-media-location-rename-macos-$arch"
+            mkdir -p dist
+            zip -j "dist/$name.zip" "target/$target/release/plex-media-location-rename"
+            (cd dist && shasum -a 256 "$name.zip" > "$name.zip.sha256")
+      - save_cache:
+          key: cargo-registry-package-{{ checksum "Cargo.lock" }}-<< parameters.target >>
+          paths:
+            - ~/.cargo/registry
+            - ~/.cargo/git
+      - run:
+          name: Install GitHub CLI 2.108.0
+          command: |
+            mkdir -p "$HOME/.local/gh"
+            curl -fsSL https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_macOS_arm64.zip -o "$HOME/gh.zip"
+            unzip -q "$HOME/gh.zip" -d "$HOME/.local/gh"
+            rm "$HOME/gh.zip"
+            echo 'export PATH="$HOME/.local/gh/gh_2.108.0_macOS_arm64/bin:$PATH"' >> "$BASH_ENV"
+      - run:
+          name: Publish release assets
+          command: |
+            set -euo pipefail
+            assets=(dist/*)
+            if ! gh release view "$CIRCLE_TAG" >/dev/null 2>&1; then
+              gh release create "$CIRCLE_TAG" --title "$CIRCLE_TAG" --notes-from-tag "${assets[@]}" || true
+            fi
+            gh release upload "$CIRCLE_TAG" "${assets[@]}" --clobber
+
+workflows:
+  ci:
+    when: 'not (pipeline.git.tag != "")'
+    jobs:
+      - macos-test
+  release:
+    when: 'pipeline.git.tag != "" and (pipeline.git.tag matches /^v[0-9]+[.][0-9]+[.][0-9]+$/)'
+    jobs:
+      - macos-test:
+          filters: 'pipeline.git.tag != "" and (pipeline.git.tag matches /^v[0-9]+[.][0-9]+[.][0-9]+$/)'
+      - macos-package:
+          context: github-release
+          filters: 'pipeline.git.tag != "" and (pipeline.git.tag matches /^v[0-9]+[.][0-9]+[.][0-9]+$/)'
+          matrix:
+            parameters:
+              target: [aarch64-apple-darwin, x86_64-apple-darwin]

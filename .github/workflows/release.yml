@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -38,8 +38,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-latest, os-name: macos, arch: aarch64, target: aarch64-apple-darwin }
-          - { os: macos-latest, os-name: macos, arch: x86_64, target: x86_64-apple-darwin }
           - { os: ubuntu-latest, os-name: linux, arch: x86_64, target: x86_64-unknown-linux-gnu }
           - { os: ubuntu-24.04-arm, os-name: linux, arch: aarch64, target: aarch64-unknown-linux-gnu }
           - { os: windows-latest, os-name: windows, arch: x86_64, target: x86_64-pc-windows-msvc }
@@ -55,14 +53,6 @@ jobs:
           key: ${{ matrix.target }}
       - run: cargo build --release --locked --target ${{ matrix.target }}
       # Publish runs before packaging, because cargo publish needs a clean tree.
-      - name: package (zip + sha256)
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          name="plex-media-location-rename-${{ matrix.os-name }}-${{ matrix.arch }}"
-          mkdir -p dist
-          zip -j "dist/$name.zip" "target/${{ matrix.target }}/release/plex-media-location-rename"
-          (cd dist && shasum -a 256 "$name.zip" > "$name.zip.sha256")
       - name: package (tar.gz + sha256)
         if: runner.os == 'Linux'
         shell: bash
